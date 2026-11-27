@@ -642,6 +642,8 @@ model WorkoutSession {
   caloriesEstimate Int?
   healthWorkoutRef String?
   trainerComment   String?
+  /// server time the session was finished live; null for logged and imported history
+  finishedAt       DateTime?
 
   createdAt DateTime @default(now())
 

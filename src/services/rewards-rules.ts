@@ -15,8 +15,13 @@ export const COINS = {
   workoutBase: 40,
   perWorkingSet: 5,
   workoutSetCap: 80, // base + sets tops out at 120
-  /** base workout coins pay for this many sessions per local day */
+  /** a workout pays coins for this many sessions per local day */
   workoutsPerDay: 2,
+  /** a workout counts once it has this many working sets, or this much timed work */
+  minWorkingSets: 3,
+  minTimedSeconds: 300,
+  /** ...and pays only if this long passed, on the server's clock, between start and finish */
+  minSessionSeconds: 300,
   perPr: 50,
   prCap: 3,
   /** first session after a gap this long earns the comeback bonus */
@@ -24,6 +29,8 @@ export const COINS = {
   comeback: 60,
   checkin: 15,
   goal: 30,
+  /** completed goals that pay per local day */
+  goalsPerDay: 2,
 } as const;
 
 /** Paid the week a weekly streak reaches this many weeks (re-earnable after a reset). */
@@ -209,12 +216,31 @@ export interface WorkoutCoinInput {
   workingSets: number;
   prs: number;
   /** sessions already finished earlier on the same local day */
-  earlierToday: number;
   /** days since the previous completed session, null if this is the first */
   gapDays: number | null;
 }
+export interface LoggedSet {
+  completedAt: Date | null;
+  isWarmup: boolean;
+  reps: number | null;
+  durationSeconds: number | null;
+  distanceM: number | null;
+}
+
+/** A completed, non-warm-up set that records some actual work. */
+export const isWorkingSet = (s: LoggedSet) => !!s.completedAt && !s.isWarmup && ((s.reps ?? 0) > 0 || (s.durationSeconds ?? 0) > 0 || (s.distanceM ?? 0) > 0);
+
+/** Whether a finished session is a real workout: it counts toward streaks, quests and pledges. */
+export function countsAsWorkout(sets: LoggedSet[]): boolean {
+  const working = sets.filter(isWorkingSet);
+  return working.length >= COINS.minWorkingSets || working.reduce((n, s) => n + (s.durationSeconds ?? 0), 0) >= COINS.minTimedSeconds;
+}
+
+/** Only workouts done live pay coins: logged and imported history has no `finishedAt`. */
+export const longEnoughToPay = (createdAt: Date, finishedAt: Date | null) => !!finishedAt && finishedAt.getTime() - createdAt.getTime() >= COINS.minSessionSeconds * 1000;
+
 export function workoutCoins(i: WorkoutCoinInput) {
-  const base = i.earlierToday < COINS.workoutsPerDay ? COINS.workoutBase + Math.min(COINS.workoutSetCap, i.workingSets * COINS.perWorkingSet) : 0;
+  const base = COINS.workoutBase + Math.min(COINS.workoutSetCap, i.workingSets * COINS.perWorkingSet);
   const prs = Math.min(COINS.prCap, i.prs) * COINS.perPr;
   const comeback = i.gapDays !== null && i.gapDays >= COINS.comebackGapDays ? COINS.comeback : 0;
   return { base, prs, comeback };

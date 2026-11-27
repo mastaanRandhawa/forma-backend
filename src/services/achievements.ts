@@ -1,6 +1,7 @@
 import { prisma } from "../prisma.js";
 import { notify } from "./notify.js";
-import { awardCoins } from "../modules/store.js";
+import { grant } from "./rewards.js";
+import { countsAsWorkout } from "./rewards-rules.js";
 
 const COIN_REWARD: Record<string, number> = {
   "pr-bench": 50,
@@ -14,13 +15,14 @@ const COIN_REWARD: Record<string, number> = {
  * Idempotent — only fires the notification/coin award on the unlock transition.
  */
 export async function evaluateAchievements(userId: string) {
-  const [achievements, sessions, prs, allTimeVolume] = await Promise.all([
+  const [achievements, completed, prs, allTimeVolume] = await Promise.all([
     prisma.achievement.findMany(),
-    prisma.workoutSession.findMany({ where: { userId, status: "completed" }, select: { startedAt: true, totalVolumeKg: true } }),
+    prisma.workoutSession.findMany({ where: { userId, status: "completed" }, select: { startedAt: true, performances: { select: { sets: true } } } }),
     prisma.personalRecord.findMany({ where: { userId }, include: { exercise: true } }),
     prisma.workoutSession.aggregate({ where: { userId, status: "completed" }, _sum: { totalVolumeKg: true } }),
   ]);
 
+  const sessions = completed.filter((s) => countsAsWorkout(s.performances.flatMap((p) => p.sets)));
   const days = new Set(sessions.map((s) => s.startedAt.toISOString().slice(0, 10)));
   const streak = currentStreak(days);
   const activeDaysThisMonth = [...days].filter((d) => d.startsWith(new Date().toISOString().slice(0, 7))).length;
@@ -59,7 +61,8 @@ export async function evaluateAchievements(userId: string) {
     if (!wasUnlocked && row.unlockedAt) {
       await notify(userId, "milestone", "Achievement unlocked", a.title, "/progress");
       const reward = COIN_REWARD[a.key];
-      if (reward) await awardCoins(userId, reward, a.title).catch(() => {});
+      // keyed: an achievement that re-locks (history deleted) and unlocks again doesn't pay twice
+      if (reward) await grant(userId, reward, a.title, `achievement:${a.key}`).catch(() => {});
     }
   }
 }
