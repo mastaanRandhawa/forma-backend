@@ -16,4 +16,6 @@ export default defineConfig(
       ],
     },
   },
+  // tests read untyped HTTP bodies
+  { files: ["**/*.test.ts", "src/integration/**/*.ts"], rules: { "@typescript-eslint/no-explicit-any": "off" } },
 );

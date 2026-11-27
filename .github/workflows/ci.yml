@@ -42,4 +42,7 @@ jobs:
       - run: npm run typecheck
       - run: npm run lint
       - run: npm run prisma:deploy
+      - run: npx prisma db seed
       - run: npm test
+        env:
+          RUN_DB_TESTS: "1"
