@@ -18,6 +18,7 @@ for (const [key, value] of Object.entries(placeholders)) {
   process.env[key] ??= value;
 }
 
-// Tests never call the paid Claude API, even with a key in .env: services/ai.ts
-// takes its canned path when the key is empty.
+// Tests never call a paid AI API, even with a key in .env: services/ai.ts takes
+// its canned path when both keys are empty.
 process.env.ANTHROPIC_API_KEY = "";
+process.env.GEMINI_API_KEY = "";

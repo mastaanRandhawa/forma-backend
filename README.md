@@ -112,8 +112,10 @@ Environment variables:
 | `JWT_ACCESS_SECRET` | *Generate* |
 | `JWT_REFRESH_SECRET` | *Generate* |
 | `WEB_ORIGIN` | your frontend origin, e.g. `https://mastaanrandhawa.github.io` (comma-separated for several, no trailing slash) |
-| `ANTHROPIC_API_KEY` | optional — omit for the deterministic offline trainer |
-| `AI_MODEL` | optional — defaults to `claude-sonnet-5` |
+| `GEMINI_API_KEY` | optional — the trainer uses Gemini when set. Use a paid-tier key for real users |
+| `GEMINI_MODEL` | optional — defaults to `gemini-3.8-flash` (must be Gemini 3 or later) |
+| `ANTHROPIC_API_KEY` | optional — used when there is no Gemini key. With neither, the trainer is offline |
+| `AI_MODEL` | optional — Claude model, defaults to `claude-sonnet-5` |
 
 `PORT` is injected by Render automatically. `prisma generate` runs on `npm ci` via
 the `postinstall` hook; `prisma migrate deploy` runs on every deploy via the start
@@ -127,7 +129,7 @@ and needs a paid plan — see the commented block in `render.yaml`.
 
 `Dockerfile` builds a production image that runs `prisma migrate deploy` then the
 server. Provide `DATABASE_URL`, `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`,
-`WEB_ORIGIN` (and optionally `ANTHROPIC_API_KEY`).
+`WEB_ORIGIN` (and optionally `GEMINI_API_KEY` or `ANTHROPIC_API_KEY`).
 
 ```bash
 docker build -t forma-backend .

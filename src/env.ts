@@ -24,6 +24,9 @@ const schema = z.object({
   OAUTH_APPLE_CLIENT_ID: z.string().optional().default(""),
   ANTHROPIC_API_KEY: z.string().optional().default(""),
   AI_MODEL: z.string().default("claude-sonnet-5"),
+  // when set, the trainer uses Gemini instead of Claude
+  GEMINI_API_KEY: z.string().optional().default(""),
+  GEMINI_MODEL: z.string().default("gemini-3.8-flash"),
   // hosts allowed for user-supplied appearance background images (comma-separated)
   APPEARANCE_IMAGE_HOSTS: z.string().default("storage.local,cdn.forma.app"),
 

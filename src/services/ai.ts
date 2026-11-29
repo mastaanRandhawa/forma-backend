@@ -2,8 +2,9 @@ import Anthropic from "@anthropic-ai/sdk";
 import { env } from "../env.js";
 
 /**
- * AI orchestration (§22.7). When ANTHROPIC_API_KEY is unset — or a live call
- * fails — we return canned copy so the app stays usable offline / in dev.
+ * AI orchestration (§22.7). GEMINI_API_KEY selects Gemini, otherwise
+ * ANTHROPIC_API_KEY selects Claude. With neither — or when a live call fails —
+ * we return canned copy so the app stays usable offline / in dev.
  *
  * Never send raw video or per-frame pose data here — only computed session facts.
  */
@@ -29,30 +30,100 @@ interface ChatContext {
   facts?: Record<string, unknown>;
 }
 
+const hasModel = () => Boolean(env.GEMINI_API_KEY || env.ANTHROPIC_API_KEY);
+
 export async function trainerReply(ctx: ChatContext): Promise<string> {
-  if (!env.ANTHROPIC_API_KEY) return cannedReply(ctx);
+  if (!hasModel()) return cannedReply(ctx);
 
   try {
-    const message = await anthropic().messages.create({
-      model: env.AI_MODEL,
-      // max_tokens covers thinking as well as the answer; the system prompt is
-      // what keeps replies short. Low effort suits chat.
-      max_tokens: 16000,
-      output_config: { effort: "low" },
-      system: buildSystemPrompt(ctx.trainer, ctx.facts),
-      messages: [
-        ...ctx.history.map((m): Anthropic.MessageParam => ({
-          role: m.role === "trainer" ? "assistant" : "user",
-          content: m.content,
-        })),
-        { role: "user", content: ctx.userMessage },
-      ],
-    });
-    return replyText(message) || cannedReply(ctx);
+    const reply = env.GEMINI_API_KEY ? await askGemini(ctx) : await askClaude(ctx);
+    return reply || cannedReply(ctx);
   } catch (err) {
     console.error("trainer reply failed", err);
     return cannedReply(ctx);
   }
+}
+
+async function askClaude(ctx: ChatContext): Promise<string> {
+  const message = await anthropic().messages.create({
+    model: env.AI_MODEL,
+    // max_tokens covers thinking as well as the answer; the system prompt is
+    // what keeps replies short. Low effort suits chat.
+    max_tokens: 16000,
+    output_config: { effort: "low" },
+    system: buildSystemPrompt(ctx.trainer, ctx.facts),
+    messages: [
+      ...ctx.history.map((m): Anthropic.MessageParam => ({
+        role: m.role === "trainer" ? "assistant" : "user",
+        content: m.content,
+      })),
+      { role: "user", content: ctx.userMessage },
+    ],
+  });
+  return replyText(message);
+}
+
+const GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models";
+
+interface GeminiResponse {
+  candidates?: {
+    finishReason?: string;
+    content?: { parts?: { text?: string; thought?: boolean }[] };
+  }[];
+  promptFeedback?: { blockReason?: string };
+}
+
+// Same limits as the Claude client: 30 s per attempt, one retry on a network
+// error, timeout, rate limit or server error.
+async function askGemini(ctx: ChatContext): Promise<string> {
+  const body = JSON.stringify({
+    systemInstruction: { parts: [{ text: buildSystemPrompt(ctx.trainer, ctx.facts) }] },
+    contents: [
+      ...ctx.history.map((m) => ({
+        role: m.role === "trainer" ? "model" : "user",
+        parts: [{ text: m.content }],
+      })),
+      { role: "user", parts: [{ text: ctx.userMessage }] },
+    ],
+    // maxOutputTokens covers thinking as well as the answer. thinkingLevel
+    // needs a Gemini 3 or later model.
+    generationConfig: { maxOutputTokens: 8000, thinkingConfig: { thinkingLevel: "LOW" } },
+  });
+
+  for (let attempt = 1; ; attempt++) {
+    let res: Response;
+    try {
+      res = await fetch(`${GEMINI_URL}/${encodeURIComponent(env.GEMINI_MODEL)}:generateContent`, {
+        method: "POST",
+        // the key goes in a header, never the URL, so it stays out of logs
+        headers: { "content-type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY },
+        body,
+        signal: AbortSignal.timeout(30_000),
+      });
+    } catch (err) {
+      if (attempt >= 2) throw err;
+      continue;
+    }
+    if (res.ok) return geminiText((await res.json()) as GeminiResponse);
+    if (attempt >= 2 || (res.status !== 429 && res.status < 500)) {
+      throw new Error(`Gemini ${res.status}: ${(await res.text()).slice(0, 300)}`);
+    }
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+}
+
+/**
+ * The answer's text parts joined, without thoughts. A blocked prompt or a reply
+ * stopped for safety (or anything but finishing / running long) reads as empty.
+ */
+export function geminiText(response: GeminiResponse): string {
+  const candidate = response.candidates?.[0];
+  if (!candidate || !["STOP", "MAX_TOKENS"].includes(candidate.finishReason ?? "")) return "";
+  return (candidate.content?.parts ?? [])
+    .filter((p) => !p.thought)
+    .map((p) => p.text ?? "")
+    .join("")
+    .trim();
 }
 
 /**
@@ -72,7 +143,7 @@ export async function sessionComment(
   trainer: TrainerConfig,
   facts: Record<string, unknown>,
 ): Promise<string> {
-  if (!env.ANTHROPIC_API_KEY) {
+  if (!hasModel()) {
     return cannedDebrief(facts);
   }
   return trainerReply({

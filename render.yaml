@@ -33,7 +33,12 @@ services:
       # the browser origin(s) of the web companion — comma-separated, no trailing slash
       - key: WEB_ORIGIN
         value: https://mastaanrandhawa.github.io
-      # optional — omit for the deterministic offline fallback
+      # AI trainer (optional — omit both keys for the deterministic offline
+      # fallback). GEMINI_API_KEY wins when both are set.
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-3.8-flash
       - key: ANTHROPIC_API_KEY
         sync: false
       - key: AI_MODEL
