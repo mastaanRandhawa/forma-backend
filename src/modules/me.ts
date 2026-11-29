@@ -60,6 +60,7 @@ meRouter.get(
         equipment: { include: { equipment: true } },
         deviceConnections: true,
         progression: true,
+        fitnessProfile: { select: { updatedAt: true } },
       },
     });
     const { passwordHash, appleSub, googleSub, ...safe } = user;
@@ -112,7 +113,7 @@ meRouter.put(
 // ── GDPR: export + account deletion ──────────────────────────────────────
 meRouter.get("/export", asyncHandler(async (req, res) => {
   const userId = uid(req);
-  const [user, workouts, sessions, metrics, measurements, chat, goals, prs] = await Promise.all([
+  const [user, workouts, sessions, metrics, measurements, chat, goals, prs, fitnessProfile] = await Promise.all([
     prisma.user.findUniqueOrThrow({ where: { id: userId }, include: { trainer: true } }),
     prisma.workout.findMany({ where: { userId }, include: { exercises: true } }),
     prisma.workoutSession.findMany({ where: { userId }, include: { performances: { include: { sets: true } } } }),
@@ -121,10 +122,11 @@ meRouter.get("/export", asyncHandler(async (req, res) => {
     prisma.chatMessage.findMany({ where: { userId } }),
     prisma.goal.findMany({ where: { userId }, include: { entries: true } }),
     prisma.personalRecord.findMany({ where: { userId } }),
+    prisma.fitnessProfile.findUnique({ where: { userId } }),
   ]);
   const { passwordHash, ...safeUser } = user;
   res.setHeader("content-disposition", 'attachment; filename="forma-export.json"');
-  res.json({ exportedAt: new Date().toISOString(), user: safeUser, workouts, sessions, metrics, measurements, chat, goals, personalRecords: prs });
+  res.json({ exportedAt: new Date().toISOString(), user: safeUser, workouts, sessions, metrics, measurements, chat, goals, personalRecords: prs, fitnessProfile });
 }));
 
 meRouter.delete(
@@ -143,6 +145,8 @@ meRouter.delete(
     await prisma.$transaction([
       prisma.session.updateMany({ where: { userId }, data: { revokedAt: new Date() } }),
       prisma.refreshToken.updateMany({ where: { userId }, data: { revokedAt: new Date() } }),
+      // health answers go at once, not after the grace window
+      prisma.fitnessProfile.deleteMany({ where: { userId } }),
       prisma.user.update({
         where: { id: userId },
         data: { deletedAt: new Date(), email: `deleted+${userId}@forma.invalid`, name: "Deleted user", passwordHash: null, appleSub: null, googleSub: null },
@@ -347,7 +351,8 @@ meRouter.post(
         });
       }
 
-      if (injuries?.length) {
+      if (injuries) {
+        await tx.injuryNote.updateMany({ where: { userId, active: true }, data: { active: false } });
         await tx.injuryNote.createMany({ data: injuries.map((i) => ({ ...i, userId })) });
       }
 

@@ -265,6 +265,7 @@ model User {
   deletedAt DateTime? // soft-delete for account removal
 
   trainer              Trainer?
+  fitnessProfile       FitnessProfile?
   authSessions         Session[]
   refreshTokens        RefreshToken[]
   passwordResets       PasswordReset[]
@@ -1378,4 +1379,13 @@ model CoachAthlete {
   @@unique([coachId, athleteId])
   @@index([coachId])
   @@index([athleteId])
+}
+
+/// Onboarding survey answers beyond the User columns (services/coaching/profile.ts).
+model FitnessProfile {
+  userId    String   @id
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  answers   Json
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 }
