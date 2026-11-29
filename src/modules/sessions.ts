@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { onGoalCompleted, onWorkoutFinished, syncTimezone } from "../services/rewards.js";
+import { countsAsWorkout } from "../services/rewards-rules.js";
 import { z } from "zod";
 import { prisma } from "../prisma.js";
 import { asyncHandler } from "../lib/http.js";
@@ -458,6 +459,8 @@ sessionsRouter.post(
       const done = await finalizeSession(session.id);
       return res.json(Object.assign(done, { rewards: await onWorkoutFinished(userId, session.id).catch(() => null) }));
     }
+    // server time of the real finish; it decides whether the workout can pay coins
+    await prisma.workoutSession.update({ where: { id: session.id }, data: { finishedAt: new Date() } });
     const { durationSeconds, caloriesEstimate } = req.body as { durationSeconds?: number; caloriesEstimate?: number };
     if (durationSeconds || caloriesEstimate) {
       await prisma.workoutSession.update({ where: { id: session.id }, data: { durationSeconds, caloriesEstimate } });
@@ -517,7 +520,9 @@ sessionsRouter.post(
     }
 
     // auto-connect: increment the user's workout-frequency goal by 1
-    void autoIncrementGoal(userId, "workout_frequency").catch(() => {});
+    if (countsAsWorkout(finalized.performances.flatMap((p) => p.sets))) {
+      void autoIncrementGoal(userId, "workout_frequency").catch(() => {});
+    }
 
     // derived-layer follow-ups — best-effort, never block the response.
     // achievements first (they feed progression's prCount / achievementCount).

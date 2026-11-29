@@ -323,7 +323,7 @@ grant keyed for idempotency by a unique `WalletTransaction(walletId, key)`:
 
 | Event | Coins | Key |
 |---|---|---|
-| Finish a workout (first 2 per local day) | 40 + 5 per working set, max 120 | `workout:<sessionId>` |
+| Finish a workout (first 2 per local day, see below) | 40 + 5 per working set, max 120 | `workout:<sessionId>` |
 | PRs in that session | 50 each, max 3 | `workout-pr:<sessionId>` |
 | First session after ≥ 7 days off | 60 | `comeback:<sessionId>` |
 | Weekly streak reaches 2/4/8/12/26/52 weeks | 60–600 | `wstreak:<n>:<week>` |
@@ -335,6 +335,14 @@ grant keyed for idempotency by a unique `WalletTransaction(walletId, key)`:
 Responses carry what was paid: `POST /sessions/:id/finish` → `rewards`
 (`coins`, `lines`, `xp`, `streak`, `rank`, `targetHit`); `POST /progress/checkin`
 and `POST /goals/:id/log` → `coins`.
+
+**What counts as a workout:** at least 3 working sets (completed, not warm-up,
+with reps, time or distance), or 5 minutes of timed sets. Anything less doesn't
+count toward streaks, quests, pledges or achievements. Workout coins (including
+PR, comeback and streak milestone bonuses) also need the session to have been
+finished live, at least 5 minutes after it was started on the server's clock;
+logged and imported history pays nothing. Goals pay at most 2 per local day, and
+each achievement pays once.
 
 **Weeks** run Monday–Sunday in the user's timezone. Clients send the IANA zone
 as `X-Timezone` (stored on `User.timezone`, read on `/rewards/*`, finish and

@@ -25,6 +25,9 @@ import {
   XP,
   addWeeks,
   computeStreak,
+  countsAsWorkout,
+  isWorkingSet,
+  longEnoughToPay,
   daysBetween,
   localDate,
   localHour,
@@ -69,6 +72,30 @@ async function debit(tx: Prisma.TransactionClient, userId: string, amount: numbe
   return wallet;
 }
 
+/**
+ * Like `grant`, but at most `perDay` payouts whose key starts with `prefix` per local day.
+ * Counted from the ledger, so deleting and redoing the work doesn't reset it.
+ */
+async function grantCapped(userId: string, amount: number, label: string, key: string, cap: { prefix: string; perDay: number; tz: string | null }): Promise<"paid" | "already" | "capped"> {
+  return prisma.$transaction(async (tx) => {
+    // a no-op write that locks the wallet row, so concurrent payouts are counted one at a time
+    const wallet = await tx.wallet.update({ where: { userId }, data: { balance: { increment: 0 } } });
+    if (await tx.walletTransaction.findUnique({ where: { walletId_key: { walletId: wallet.id, key } } })) return "already";
+    const now = new Date();
+    const recent = await tx.walletTransaction.findMany({
+      where: { walletId: wallet.id, key: { startsWith: cap.prefix }, createdAt: { gte: new Date(now.getTime() - 48 * 3_600_000) } },
+      select: { createdAt: true },
+    });
+    const today = localDate(now, cap.tz);
+    if (recent.filter((t) => localDate(t.createdAt, cap.tz) === today).length >= cap.perDay) return "capped";
+    await tx.walletTransaction.create({ data: { walletId: wallet.id, type: "earn", amount, label, key } });
+    await tx.wallet.update({ where: { id: wallet.id }, data: { balance: { increment: amount } } });
+    return "paid";
+  });
+}
+
+const setFields = { completedAt: true, isWarmup: true, reps: true, durationSeconds: true, distanceM: true } as const;
+
 // ── context ─────────────────────────────────────────────────────────────────
 /** Store the client's IANA timezone when it changes (sent as X-Timezone). */
 export async function syncTimezone(userId: string, tz: unknown) {
@@ -82,10 +109,16 @@ async function context(userId: string, now = new Date()) {
   const tz = user.timezone;
   const thisWeek = weekOf(localDate(now, tz));
   const since = new Date(now.getTime() - 54 * 7 * 86_400_000);
-  const [sessions, wallet] = await Promise.all([
-    prisma.workoutSession.findMany({ where: { userId, status: "completed", startedAt: { gte: since } }, select: { id: true, startedAt: true }, orderBy: { startedAt: "asc" } }),
+  const [completed, wallet] = await Promise.all([
+    prisma.workoutSession.findMany({
+      where: { userId, status: "completed", startedAt: { gte: since } },
+      select: { id: true, startedAt: true, performances: { select: { sets: { select: setFields } } } },
+      orderBy: { startedAt: "asc" },
+    }),
     prisma.wallet.findUniqueOrThrow({ where: { userId } }),
   ]);
+  // empty or token sessions don't count toward streaks, quests or pledges
+  const sessions = completed.filter((s) => countsAsWorkout(s.performances.flatMap((p) => p.sets))).map(({ id, startedAt }) => ({ id, startedAt }));
   const counts = weekCounts(sessions.map((s) => s.startedAt), tz);
   return { tz, now, thisWeek, target: targetOf(user.trainingFrequencyTarget), sessions, counts, wallet };
 }
@@ -131,8 +164,11 @@ export interface WorkoutRewards {
 export async function onWorkoutFinished(userId: string, sessionId: string): Promise<WorkoutRewards> {
   const session = await prisma.workoutSession.findFirstOrThrow({
     where: { id: sessionId, userId, status: "completed" },
-    select: { id: true, startedAt: true, performances: { select: { sets: { select: { completedAt: true, isWarmup: true } } } }, _count: { select: { personalRecords: true } } },
+    select: { id: true, startedAt: true, createdAt: true, finishedAt: true, performances: { select: { sets: { select: setFields } } }, _count: { select: { personalRecords: true } } },
   });
+  const sets = session.performances.flatMap((p) => p.sets);
+  const counts = countsAsWorkout(sets);
+  const payable = counts && longEnoughToPay(session.createdAt, session.finishedAt);
   const c = await context(userId);
   await settle(userId, c);
 
@@ -140,9 +176,8 @@ export async function onWorkoutFinished(userId: string, sessionId: string): Prom
   const earlier = c.sessions.filter((s) => s.id !== session.id && s.startedAt < session.startedAt);
   const prev = earlier[earlier.length - 1];
   const amounts = workoutCoins({
-    workingSets: session.performances.reduce((n, p) => n + p.sets.filter((s) => s.completedAt && !s.isWarmup).length, 0),
+    workingSets: sets.filter(isWorkingSet).length,
     prs: session._count.personalRecords,
-    earlierToday: earlier.filter((s) => localDate(s.startedAt, c.tz) === day).length,
     gapDays: prev ? daysBetween(prev.startedAt, session.startedAt) : null,
   });
 
@@ -151,15 +186,21 @@ export async function onWorkoutFinished(userId: string, sessionId: string): Prom
     const paid = await grant(userId, amount, label, key);
     if (paid) lines.push({ label, amount: paid });
   };
-  await pay(amounts.base, "Workout complete", `workout:${session.id}`);
-  const prCount = Math.min(COINS.prCap, session._count.personalRecords);
-  await pay(amounts.prs, `${prCount} personal record${prCount === 1 ? "" : "s"}`, `workout-pr:${session.id}`);
-  await pay(amounts.comeback, "Comeback bonus", `comeback:${session.id}`);
+  // PR and comeback bonuses ride on the base payout, so the daily cap covers them too
+  const base = payable
+    ? await grantCapped(userId, amounts.base, "Workout complete", `workout:${session.id}`, { prefix: "workout:", perDay: COINS.workoutsPerDay, tz: c.tz })
+    : null;
+  if (base === "paid") lines.push({ label: "Workout complete", amount: amounts.base });
+  if (base === "paid" || base === "already") {
+    const prCount = Math.min(COINS.prCap, session._count.personalRecords);
+    await pay(amounts.prs, `${prCount} personal record${prCount === 1 ? "" : "s"}`, `workout-pr:${session.id}`);
+    await pay(amounts.comeback, "Comeback bonus", `comeback:${session.id}`);
+  }
 
   const week = weekOf(day);
-  const targetHit = week === c.thisWeek && (c.counts.get(week) ?? 0) === c.target;
+  const targetHit = counts && week === c.thisWeek && (c.counts.get(week) ?? 0) === c.target;
   const streak = streakOf(c);
-  if (targetHit) {
+  if (targetHit && payable) {
     const bonus = WEEK_STREAK_MILESTONES[streak.weeks];
     if (bonus) await pay(bonus, `${streak.weeks}-week streak`, `wstreak:${streak.weeks}:${week}`);
     const pledge = await prisma.weeklyPledge.findUnique({ where: { userId_weekStart: { userId, weekStart: week } } });
@@ -173,7 +214,7 @@ export async function onWorkoutFinished(userId: string, sessionId: string): Prom
   return {
     coins: lines.reduce((n, l) => n + l.amount, 0),
     lines,
-    xp: XP.perSession + (targetHit ? XP.perTargetWeek : 0),
+    xp: (counts ? XP.perSession : 0) + (targetHit ? XP.perTargetWeek : 0),
     streak: publicStreak,
     rank: rankFor(c.counts, c.thisWeek, c.target),
     targetHit,
@@ -186,9 +227,12 @@ export async function onCheckin(userId: string) {
   return grant(userId, COINS.checkin, "Recovery check-in", `checkin:${localDate(new Date(), user.timezone)}`);
 }
 
-/** Once per goal per period, on the transition to completed. */
-export const onGoalCompleted = (userId: string, goalId: string, periodKey: string, label: string) =>
-  grant(userId, COINS.goal, `Goal · ${label}`, `goal:${goalId}:${periodKey}`);
+/** Once per goal per period, and only a few a day: people write their own goals and targets. */
+export async function onGoalCompleted(userId: string, goalId: string, periodKey: string, label: string): Promise<number> {
+  const user = await prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { timezone: true } });
+  const paid = await grantCapped(userId, COINS.goal, `Goal · ${label}`, `goal:${goalId}:${periodKey}`, { prefix: "goal:", perDay: COINS.goalsPerDay, tz: user.timezone });
+  return paid === "paid" ? COINS.goal : 0;
+}
 
 // ── state ───────────────────────────────────────────────────────────────────
 async function questInput(userId: string, c: Ctx, checkinsEnabled: boolean) {

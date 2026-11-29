@@ -11,6 +11,8 @@ import {
   weekday,
   weeklyDeals,
   workoutCoins,
+  countsAsWorkout,
+  longEnoughToPay,
 } from "./rewards-rules.js";
 
 const THIS = "2026-11-16"; // a Monday
@@ -97,16 +99,35 @@ describe("rank", () => {
 
 describe("workout coins", () => {
   it("pays for working sets, capped", () => {
-    expect(workoutCoins({ workingSets: 10, prs: 0, earlierToday: 0, gapDays: 1 }).base).toBe(90);
-    expect(workoutCoins({ workingSets: 50, prs: 0, earlierToday: 0, gapDays: 1 }).base).toBe(120);
+    expect(workoutCoins({ workingSets: 10, prs: 0, gapDays: 1 }).base).toBe(90);
+    expect(workoutCoins({ workingSets: 50, prs: 0, gapDays: 1 }).base).toBe(120);
   });
-  it("stops paying base coins after two sessions in a day", () => {
-    expect(workoutCoins({ workingSets: 10, prs: 0, earlierToday: 2, gapDays: 0 }).base).toBe(0);
-  });
-  it("caps PR coins at three", () => expect(workoutCoins({ workingSets: 0, prs: 7, earlierToday: 0, gapDays: 1 }).prs).toBe(150));
+  it("caps PR coins at three", () => expect(workoutCoins({ workingSets: 0, prs: 7, gapDays: 1 }).prs).toBe(150));
   it("pays a comeback bonus after a week off, not for a first session", () => {
-    expect(workoutCoins({ workingSets: 0, prs: 0, earlierToday: 0, gapDays: 9 }).comeback).toBe(60);
-    expect(workoutCoins({ workingSets: 0, prs: 0, earlierToday: 0, gapDays: null }).comeback).toBe(0);
+    expect(workoutCoins({ workingSets: 0, prs: 0, gapDays: 9 }).comeback).toBe(60);
+    expect(workoutCoins({ workingSets: 0, prs: 0, gapDays: null }).comeback).toBe(0);
+  });
+});
+
+describe("what counts as a workout", () => {
+  const set = (o = {}) => ({ completedAt: new Date(), isWarmup: false, reps: 8, durationSeconds: null, distanceM: null, ...o });
+  it("needs three working sets", () => {
+    expect(countsAsWorkout([])).toBe(false);
+    expect(countsAsWorkout([set(), set()])).toBe(false);
+    expect(countsAsWorkout([set(), set(), set()])).toBe(true);
+  });
+  it("ignores warm-ups, unfinished sets and sets with nothing in them", () => {
+    expect(countsAsWorkout([set(), set(), set({ isWarmup: true }), set({ completedAt: null }), set({ reps: 0 })])).toBe(false);
+  });
+  it("accepts five minutes of timed work in one set", () => {
+    expect(countsAsWorkout([set({ reps: null, durationSeconds: 300 })])).toBe(true);
+    expect(countsAsWorkout([set({ reps: null, durationSeconds: 299 })])).toBe(false);
+  });
+  it("pays only a live session of five minutes or more", () => {
+    const start = new Date("2026-11-27T10:00:00Z");
+    expect(longEnoughToPay(start, null)).toBe(false);
+    expect(longEnoughToPay(start, new Date("2026-11-27T10:04:59Z"))).toBe(false);
+    expect(longEnoughToPay(start, new Date("2026-11-27T10:05:00Z"))).toBe(true);
   });
 });
 

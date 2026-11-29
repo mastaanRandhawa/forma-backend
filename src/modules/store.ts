@@ -25,15 +25,6 @@ storeRouter.get(
   }),
 );
 
-/** Award coins (called by achievement / goal completion hooks; exposed for tests). */
-export async function awardCoins(userId: string, amount: number, label: string) {
-  const wallet = await prisma.wallet.findUniqueOrThrow({ where: { userId } });
-  await prisma.$transaction([
-    prisma.wallet.update({ where: { id: wallet.id }, data: { balance: { increment: amount } } }),
-    prisma.walletTransaction.create({ data: { walletId: wallet.id, type: "earn", amount, label } }),
-  ]);
-}
-
 /**
  * Retired: clients used to post their own coin amounts here, which let anyone
  * with a token mint coins. Coins are now granted server-side from what the user
