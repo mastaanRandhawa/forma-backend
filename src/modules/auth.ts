@@ -22,9 +22,7 @@ import {
   readRefreshToken,
 } from "../services/authSession.js";
 import { logAuthEvent } from "../services/audit.js";
-import { issueVerificationToken, consumeVerificationToken } from "../services/verification.js";
 import {
-  sendVerificationEmail,
   sendPasswordResetEmail,
   sendSecurityAlert,
 } from "../services/mail.js";
@@ -90,14 +88,15 @@ export async function bootstrapUser(userId: string) {
 
 const publicUser = (u: {
   id: string; email: string; name: string; authProvider: string;
-  onboardingCompletedAt: Date | null; emailVerifiedAt: Date | null; role: string;
+  onboardingCompletedAt: Date | null; role: string;
 }) => ({
   id: u.id,
   email: u.email,
   name: u.name,
   authProvider: u.authProvider,
   onboardingCompletedAt: u.onboardingCompletedAt,
-  emailVerified: u.authProvider !== "email" || u.emailVerifiedAt != null,
+  // there is no verification step; installed apps still read this flag
+  emailVerified: true,
   role: u.role,
 });
 
@@ -116,10 +115,7 @@ authRouter.post(
     });
     await bootstrapUser(user.id);
 
-    const token = await issueVerificationToken(user.id, "email_verify");
-    await sendVerificationEmail(user.email, token);
     await logAuthEvent(req, "register", { userId: user.id, email: user.email });
-    await logAuthEvent(req, "email_verification_sent", { userId: user.id, email: user.email });
 
     const s = await issueSession(user, req, {
       rememberMe: (req.body as { rememberMe?: boolean }).rememberMe,
@@ -128,7 +124,6 @@ authRouter.post(
       user: publicUser(user),
       accessToken: s.accessToken,
       refreshToken: s.refreshToken,
-      ...(isProd ? {} : { devVerificationToken: token }),
     });
   }),
 );
@@ -239,51 +234,7 @@ authRouter.get(
       include: { trainer: true, wallet: true },
     });
     const { passwordHash, appleSub, googleSub, ...safe } = user;
-    res.json({ ...safe, emailVerified: user.authProvider !== "email" || user.emailVerifiedAt != null });
-  }),
-);
-
-// ── email verification ──────────────────────────────────────────────────────
-authRouter.post(
-  "/verify-email",
-  validate({ body: z.object({ token: z.string().min(10) }) }),
-  asyncHandler(async (req, res) => {
-    const { token } = req.body as { token: string };
-    const result = await consumeVerificationToken(token, "email_verify");
-    if (!result.ok) {
-      throw result.reason === "expired"
-        ? badRequestCode("token_expired", "This verification link has expired")
-        : badRequestCode("token_invalid", "This verification link is invalid");
-    }
-    await prisma.user.update({
-      where: { id: result.userId },
-      data: { emailVerifiedAt: new Date() },
-    });
-    await logAuthEvent(req, "email_verified", { userId: result.userId });
-    res.json({ ok: true });
-  }),
-);
-
-authRouter.post(
-  "/resend-verification",
-  requireAuth,
-  asyncHandler(async (req, res) => {
-    const { userId, email: addr } = (req as AuthedRequest).auth;
-    const user = await prisma.user.findUniqueOrThrow({ where: { id: userId } });
-    if (user.authProvider !== "email" || user.emailVerifiedAt) {
-      return res.json({ ok: true, alreadyVerified: true });
-    }
-    const recent = await prisma.verificationToken.findFirst({
-      where: { userId, purpose: "email_verify" },
-      orderBy: { createdAt: "desc" },
-    });
-    if (recent && Date.now() - recent.createdAt.getTime() < 60_000) {
-      return res.json({ ok: true, throttled: true });
-    }
-    const token = await issueVerificationToken(userId, "email_verify");
-    await sendVerificationEmail(addr, token);
-    await logAuthEvent(req, "email_verification_sent", { userId, email: addr });
-    res.json({ ok: true, ...(isProd ? {} : { devVerificationToken: token }) });
+    res.json({ ...safe, emailVerified: true });
   }),
 );
 

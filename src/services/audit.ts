@@ -17,8 +17,6 @@ export type AuthEventName =
   | "password_reset_requested"
   | "password_reset_completed"
   | "password_changed"
-  | "email_verification_sent"
-  | "email_verified"
   | "email_change_requested"
   | "email_changed"
   | "mfa_enabled"

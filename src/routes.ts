@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { authLimiter, aiLimiter } from "./middleware/rateLimit.js";
-import { requireAuth, requireVerifiedEmail } from "./middleware/auth.js";
+import { requireAuth } from "./middleware/auth.js";
 import { authRouter } from "./modules/auth.js";
 import { meRouter } from "./modules/me.js";
 import { trainerRouter } from "./modules/trainer.js";
@@ -36,10 +36,10 @@ api.use("/oauth", oauthRouter); // GET /oauth/:provider/callback — wearable OA
 
 api.use("/auth", authLimiter, authRouter);
 
-// Everything below is the application proper: requires a valid session AND a
-// verified email address. `requireAuth` is idempotent, so the modules keeping
+// Everything below is the application proper: requires a valid session.
+// `requireAuth` is idempotent, so the modules keeping
 // their own `router.use(requireAuth)` is harmless.
-const app = [requireAuth, requireVerifiedEmail];
+const app = [requireAuth];
 api.use("/me", app, meRouter);
 api.use("/trainer", app, trainerRouter);
 api.use("/library", app, libraryRouter);
