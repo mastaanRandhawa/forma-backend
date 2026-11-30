@@ -82,29 +82,25 @@ at the 15-minute expiry.
 
 New accounts are fully bootstrapped server-side (trainer config, wallet with 100
 coins, default store items equipped, notification prefs, the four starter goals,
-a free subscription). A new email/password account is created **unverified**: it
-gets a session so the client can reach the "verify your email" screen, but every
-application route returns `403 email_not_verified` until the address is confirmed.
-Flow: `POST /auth/register` → email link → `POST /auth/verify-email { token }` →
-`POST /me/onboarding` → app. Social accounts are verified on creation.
+a free subscription). A new account can use the app straight away; there is no
+email verification step.
+Flow: `POST /auth/register` → `POST /me/onboarding` → app.
 
 ### Auth endpoints (all under `/auth`, no Bearer unless noted)
 
 | Method / path | Purpose |
 |---|---|
-| `POST /register` | create account, send verification email, start a session |
+| `POST /register` | create account, start a session |
 | `POST /login` | `{ email, password, rememberMe? }`. `423 account_locked` after 8 failed attempts (15-min lock); generic `401 invalid_credentials` otherwise |
 | `POST /refresh` | rotate `{ refreshToken }` → `{ accessToken, refreshToken }` |
 | `POST /logout` | revoke this session |
 | `POST /logout-all` | *(Bearer)* revoke all of the user's sessions |
-| `GET /me` | *(Bearer)* current user incl. `emailVerified`, `role` |
-| `POST /verify-email` | `{ token }` → mark address verified |
-| `POST /resend-verification` | *(Bearer)* new link, throttled 1/min |
+| `GET /me` | *(Bearer)* current user incl. `role` (`emailVerified` is always `true`) |
 | `POST /forgot-password` | always `200` (no account enumeration); emails a 1-hour link |
 | `POST /reset-password` | `{ token, password }`; revokes all sessions on success |
 | `POST /social/:provider` | `apple` \| `google` |
 
-### Account & Security (all under `/me`, Bearer + verified email)
+### Account & Security (all under `/me`, Bearer)
 
 | Method / path | Purpose |
 |---|---|
@@ -124,8 +120,8 @@ email changes, session revocations, account deletion) are written to an append-o
 
 Outbound email uses a pluggable transport: `console` (logs the message, the
 default in dev) or SMTP when `SMTP_URL` is set. In non-production the
-verification / reset endpoints also echo the token in the response
-(`devVerificationToken` / `devToken`) for testing.
+reset / email-change endpoints also echo the token in the response
+(`devToken`) for testing.
 
 Social sign-in (`POST /auth/social/apple` | `/auth/social/google`): send the
 provider identity token as `identityToken`. In non-production the server accepts a

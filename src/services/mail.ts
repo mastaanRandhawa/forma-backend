@@ -36,15 +36,6 @@ export async function sendMail({ to, subject, text, html }: MailInput): Promise<
 
 const link = (path: string, token: string) => `${appWebUrl}${path}?token=${encodeURIComponent(token)}`;
 
-export const sendVerificationEmail = (to: string, token: string) =>
-  sendMail({
-    to,
-    subject: "Verify your Forma email",
-    text:
-      `Welcome to Forma.\n\nConfirm this email address to finish setting up your account:\n` +
-      `${link("/verify-email", token)}\n\nThis link expires in 24 hours. If you didn't create a Forma account, ignore this message.`,
-  });
-
 export const sendPasswordResetEmail = (to: string, token: string) =>
   sendMail({
     to,

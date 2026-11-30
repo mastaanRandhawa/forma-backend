@@ -44,19 +44,6 @@ describe("auth surface", () => {
     expect(res.body.error.code).toBe("session_expired");
   });
 
-  it("verify-email requires a token", async () => {
-    const res = await request(app).post("/api/v1/auth/verify-email").send({});
-    expect(res.status).toBe(400);
-  });
-
-  it("verify-email with an unknown token → token_invalid", async () => {
-    const res = await request(app)
-      .post("/api/v1/auth/verify-email")
-      .send({ token: "definitely-not-a-real-token-value" });
-    expect(res.status).toBe(400);
-    expect(res.body.error.code).toBe("token_invalid");
-  });
-
   it("logout-all requires auth", async () => {
     const res = await request(app).post("/api/v1/auth/logout-all");
     expect(res.status).toBe(401);

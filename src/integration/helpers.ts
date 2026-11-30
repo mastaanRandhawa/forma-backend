@@ -30,8 +30,6 @@ export async function makeUser(label: string): Promise<TestUser> {
     .send({ email, password: "Test-Pass-12345x", firstName: "IT" });
   if (res.status >= 300) throw new Error(`register failed: ${res.status} ${JSON.stringify(res.body)}`);
   created.push(res.body.user.id);
-  // these tests are about training data, not the verification flow
-  await prisma.user.update({ where: { id: res.body.user.id }, data: { emailVerifiedAt: new Date() } });
   const token = res.body.accessToken as string;
   return { id: res.body.user.id, token, auth: { Authorization: `Bearer ${token}`, "X-Client-Platform": "native" } };
 }

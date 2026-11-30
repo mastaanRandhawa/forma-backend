@@ -8,7 +8,6 @@ export interface AuthContext {
   email: string;
   role: "user" | "coach" | "admin";
   sessionId: string;
-  emailVerified: boolean;
 }
 
 export interface AuthedRequest extends Request {
@@ -56,7 +55,7 @@ export async function requireAuth(req: Request, _res: Response, next: NextFuncti
 
     const user = await prisma.user.findUnique({
       where: { id: payload.sub },
-      select: { id: true, email: true, role: true, deletedAt: true, emailVerifiedAt: true, authProvider: true },
+      select: { id: true, email: true, role: true, deletedAt: true },
     });
     if (!user || user.deletedAt) {
       return next(unauthorized("Account is not active", "account_inactive"));
@@ -67,7 +66,6 @@ export async function requireAuth(req: Request, _res: Response, next: NextFuncti
       email: user.email,
       role: user.role,
       sessionId: session.id,
-      emailVerified: user.authProvider !== "email" || user.emailVerifiedAt != null,
     };
     (req as AuthedRequest).auth = ctx;
     (req as AuthedRequest).userId = user.id;
@@ -97,7 +95,7 @@ export async function optionalAuth(req: Request, _res: Response, next: NextFunct
         session && !session.revokedAt && session.expiresAt > new Date()
           ? await prisma.user.findUnique({
               where: { id: payload.sub },
-              select: { id: true, email: true, role: true, deletedAt: true, emailVerifiedAt: true, authProvider: true },
+              select: { id: true, email: true, role: true, deletedAt: true },
             })
           : null;
       if (user && !user.deletedAt) {
@@ -106,7 +104,6 @@ export async function optionalAuth(req: Request, _res: Response, next: NextFunct
           email: user.email,
           role: user.role,
           sessionId: session!.id,
-          emailVerified: user.authProvider !== "email" || user.emailVerifiedAt != null,
         };
         (req as AuthedRequest).userId = user.id;
         (req as AuthedRequest).userEmail = user.email;
@@ -114,19 +111,6 @@ export async function optionalAuth(req: Request, _res: Response, next: NextFunct
     }
   } catch {
     /* ignore — treat as anonymous */
-  }
-  next();
-}
-
-/**
- * Gate the main application behind a verified email address. Mounted after
- * `requireAuth` on the product routers; the auth + verification endpoints stay
- * reachable so the user can actually get verified.
- */
-export function requireVerifiedEmail(req: Request, _res: Response, next: NextFunction) {
-  const auth = (req as AuthedRequest).auth;
-  if (auth && !auth.emailVerified) {
-    return next(forbidden("Email address not verified", "email_not_verified"));
   }
   next();
 }
